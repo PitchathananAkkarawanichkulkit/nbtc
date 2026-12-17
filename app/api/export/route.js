@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import path from 'path';
-import { selectRecords } from '@/lib/db';
+import { isDbAvailable, selectRecords } from '@/lib/db';
 import { formatLinkDomain, toFullUrl } from '@/lib/url';
 
 export const runtime = 'nodejs';
@@ -33,24 +33,25 @@ function buildFilename(baseName, scope, batches) {
   return baseName;
 }
 
-export async function GET(req) {
-  const sp = new URL(req.url).searchParams;
-  const type = sp.get('type') === 'url' ? 'url' : 'sender';
-  const scope = sp.get('scope') === 'latest' ? 'latest' : 'all';
-  const batches = [
-    ...sp.getAll('batch'),
-    ...String(sp.get('batches') || '').split(','),
-  ].map((s) => s.trim()).filter(Boolean);
+function filterRowsByScope(allRows, scope, batches) {
+  if (batches.length > 0) {
+    const set = new Set(batches);
+    return allRows.filter((r) => set.has(r.imported_at));
+  }
+  if (scope === 'latest') {
+    const latest = allRows.reduce((max, r) => (r.imported_at && r.imported_at > max ? r.imported_at : max), '');
+    return latest ? allRows.filter((r) => r.imported_at === latest) : allRows;
+  }
+  return allRows;
+}
 
+async function createExportResponse({ type, scope, batches, sourceRows }) {
   const tplWb = new ExcelJS.Workbook();
   await tplWb.xlsx.readFile(path.join(process.cwd(), 'templates', FILES[type]));
   const tplWs = tplWb.worksheets[0];
   const heads = [];
   tplWs.getRow(1).eachCell((c, i) => heads.push([i, c.text.trim()]));
 
-  const sourceRows = selectRecords({ scope, batches });
-  // ฟอร์ม URL: หนึ่งแถวต่อหนึ่ง URL โดยจัดรูปแบบเป็น Full URL (เติม https:// หากต้นทางไม่มี)
-  // ฟอร์ม Sender Name: จัดรูปแบบ link_domain เป็น "a.com", "a.com, b.com" หรือ "NULL"
   const rows = type === 'url'
     ? sourceRows.flatMap((r) => {
       const fullLinks = [...new Set((Array.isArray(r.links) ? r.links : []).map(toFullUrl).filter(Boolean))];
@@ -64,7 +65,6 @@ export async function GET(req) {
   let outWb = tplWb;
 
   if (type === 'sender') {
-    // สร้างเวิร์กบุ๊กใหม่สะอาดจากหัวคอลัมน์และความกว้างของแม่แบบ เพื่อคงสีพื้นหลังหัวข้อ #356854 และฟอนต์ Tahoma 10 โดยไม่มีแถวว่างหรือ Table style เดิมรบกวน
     outWb = new ExcelJS.Workbook();
     const ws = outWb.addWorksheet(tplWs.name || 'Sheet1');
     heads.forEach(([i]) => {
@@ -123,4 +123,33 @@ export async function GET(req) {
       'Content-Disposition': `attachment; filename="${filename}"`,
     },
   });
+}
+
+export async function GET(req) {
+  const sp = new URL(req.url).searchParams;
+  const type = sp.get('type') === 'url' ? 'url' : 'sender';
+  const scope = sp.get('scope') === 'latest' ? 'latest' : 'all';
+  const batches = [
+    ...sp.getAll('batch'),
+    ...String(sp.get('batches') || '').split(','),
+  ].map((s) => s.trim()).filter(Boolean);
+
+  const sourceRows = isDbAvailable() ? selectRecords({ scope, batches }) : [];
+  return createExportResponse({ type, scope, batches, sourceRows });
+}
+
+export async function POST(req) {
+  try {
+    const body = await req.json();
+    const type = body?.type === 'url' ? 'url' : 'sender';
+    const scope = body?.scope === 'latest' ? 'latest' : 'all';
+    const batches = (Array.isArray(body?.batches) ? body.batches : [])
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    const inputRows = Array.isArray(body?.rows) ? body.rows : [];
+    const sourceRows = filterRowsByScope(inputRows, scope, batches);
+    return createExportResponse({ type, scope, batches, sourceRows });
+  } catch (e) {
+    return Response.json({ error: 'ส่งออกไฟล์ไม่สำเร็จ: ' + e.message }, { status: 400 });
+  }
 }

@@ -3,6 +3,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import DownloadPanel from './components/DownloadPanel';
 import { useLang } from './components/LangProvider';
+import {
+  loadAllPresets,
+  loadAllRecords,
+  patchExistingRecords,
+  removePresetById,
+  removeRecords,
+  saveDraftRecords,
+  savePresets,
+} from '@/lib/clientStore';
 import { annotateRecords } from '@/lib/report';
 import {
   createEmptyDraft,
@@ -111,8 +120,14 @@ export default function Page() {
 
   const nextDraftKey = () => `draft-${draftSeqRef.current++}`;
 
-  const loadRecords = () => fetch('/api/records', { cache: 'no-store' }).then((r) => r.json()).then(setRows);
-  const loadPresets = () => fetch('/api/presets', { cache: 'no-store' }).then((r) => r.json()).then((d) => setPresets(d.items || []));
+  const loadRecords = async () => {
+    const res = await loadAllRecords();
+    setRows(res.rows);
+  };
+  const loadPresets = async () => {
+    const res = await loadAllPresets();
+    setPresets(res.items);
+  };
 
   useEffect(() => {
     loadRecords();
@@ -328,12 +343,7 @@ export default function Page() {
     }
     setBusy(true);
     try {
-      const res = await fetch('/api/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: draftRows }),
-      });
-      const d = await res.json();
+      const d = await saveDraftRecords(draftRows);
       if (d.error) {
         setNotice({ type: 'danger', text: d.error });
         return;
@@ -344,7 +354,8 @@ export default function Page() {
       if (fileInputRef.current) fileInputRef.current.value = '';
       setLatestTrigger((n) => n + 1);
       setNotice({ type: 'ok', text: t('savedSuccessMsg', { n: fmtNum(d.saved) }) });
-      await loadRecords();
+      if (d.rows) setRows(d.rows);
+      else await loadRecords();
     } catch (e) {
       setNotice({ type: 'danger', text: `${t('saveFailedMsg')}: ${e.message}` });
     } finally {
@@ -362,12 +373,7 @@ export default function Page() {
   async function savePresetValue(field, value) {
     const clean = String(value || '').trim();
     if (!clean) return;
-    const res = await fetch('/api/presets', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ field, value: clean }),
-    });
-    const d = await res.json();
+    const d = await savePresets([{ field, value: clean }]);
     if (d.error) {
       setNotice({ type: 'danger', text: d.error });
       return;
@@ -403,12 +409,7 @@ export default function Page() {
       setNotice({ type: 'info', text: t('presetsNoDbData') });
       return;
     }
-    const res = await fetch('/api/presets', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items }),
-    });
-    const d = await res.json();
+    const d = await savePresets(items);
     if (d.items) setPresets(d.items);
     setNotice({
       type: 'ok',
@@ -417,8 +418,7 @@ export default function Page() {
   }
 
   async function deletePreset(id) {
-    const res = await fetch(`/api/presets?id=${id}`, { method: 'DELETE' });
-    const d = await res.json();
+    const d = await removePresetById(id);
     if (d.items) setPresets(d.items);
   }
 
@@ -462,12 +462,7 @@ export default function Page() {
     setBusy(true);
     try {
       const updates = pendingEditIds.map((id) => ({ id: Number(id), patch: tableEdits[id] }));
-      const res = await fetch('/api/records', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
-      });
-      const d = await res.json();
+      const d = await patchExistingRecords(updates);
       if (d.error) {
         setNotice({ type: 'danger', text: d.error });
         return;
@@ -475,7 +470,8 @@ export default function Page() {
       setTableEdits({});
       setEditTableMode(false);
       setNotice({ type: 'ok', text: t('updatedSuccessMsg', { n: fmtNum(d.updated) }) });
-      await loadRecords();
+      if (d.rows) setRows(d.rows);
+      else await loadRecords();
     } catch (e) {
       setNotice({ type: 'danger', text: `${t('updateFailedMsg')}: ${e.message}` });
     } finally {
@@ -486,9 +482,10 @@ export default function Page() {
   async function del(id) {
     const promptText = id ? t('confirmDeleteOne') : t('confirmDeleteAll');
     if (!window.confirm(promptText)) return;
-    await fetch('/api/records' + (id ? `?id=${id}` : ''), { method: 'DELETE' });
+    const d = await removeRecords(id);
     setNotice({ type: 'ok', text: id ? t('deletedOneMsg') : t('deletedAllMsg') });
-    loadRecords();
+    if (d.rows) setRows(d.rows);
+    else loadRecords();
   }
 
   const problemCount = annotated.filter((r) => r.hasProblem).length;

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import DownloadPanel from '../components/DownloadPanel';
 import { useLang } from '../components/LangProvider';
-import { buildReport } from '@/lib/report';
+import { downloadExportFile, loadDashboardReport } from '@/lib/clientStore';
 
 const EMPTY_FILTERS = {
   scope: 'all',
@@ -192,26 +192,8 @@ export default function DashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const url = queryString ? `/api/report?${queryString}` : '/api/report';
-      const res = await fetch(url, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.summary) {
-          setReport(data);
-          return;
-        }
-      }
-      const recRes = await fetch('/api/records', { cache: 'no-store' });
-      if (!recRes.ok) {
-        let detail = `HTTP ${res.status}`;
-        try {
-          const errJson = await res.json();
-          if (errJson?.error) detail = errJson.error;
-        } catch {}
-        throw new Error(detail);
-      }
-      const rows = await recRes.json();
-      setReport(buildReport(Array.isArray(rows) ? rows : [], filters));
+      const { report: data } = await loadDashboardReport(filters, queryString);
+      setReport(data);
     } catch (e) {
       setError(`${t('dashLoadError')}: ${e.message}`);
     } finally {
@@ -226,18 +208,23 @@ export default function DashboardPage() {
     return () => clearTimeout(timer);
   }, [loadReport, filters.q]);
 
-  const exportSummaryUrl = queryString ? `/api/report/export?${queryString}` : '/api/report/export';
-  const nbtcScopeQuery = filters.batch
-    ? `batch=${encodeURIComponent(filters.batch)}`
-    : filters.scope === 'latest'
-      ? 'scope=latest'
-      : 'scope=all';
-  const senderExportUrl = `/api/export?type=sender&${nbtcScopeQuery}`;
-  const urlExportUrl = `/api/export?type=url&${nbtcScopeQuery}`;
   const summary = report?.summary;
   const batches = report?.availableFilters?.batches || [];
   const latestBatch = report?.availableFilters?.latestBatch || null;
   const scopeSelectValue = filters.batch ? `batch:${filters.batch}` : filters.scope;
+
+  async function handleQuickExport(kind) {
+    try {
+      await downloadExportFile({
+        kind,
+        scope: filters.batch ? 'all' : filters.scope,
+        batches: filters.batch ? [filters.batch] : [],
+        filters,
+      });
+    } catch (e) {
+      setError(`${t('dlFailMsg')}: ${e.message}`);
+    }
+  }
 
   function setFilter(key, value) {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -303,9 +290,9 @@ export default function DashboardPage() {
           <button type="button" onClick={() => setShowDownloadPanel((s) => !s)}>
             {showDownloadPanel ? t('dashMultiDlClose') : t('dashMultiDlOpen')}
           </button>
-          <a className="btn secondary" href={exportSummaryUrl}>
+          <button type="button" className="secondary" onClick={() => handleQuickExport('summary')}>
             {t('dashExportSummary')}
-          </a>
+          </button>
           <button type="button" className="secondary" onClick={() => window.print()}>
             {t('dashPrintPdf')}
           </button>
@@ -322,7 +309,7 @@ export default function DashboardPage() {
           totalRecords={report.totalInDb}
           totalUrls={batches.reduce((sum, b) => sum + (b.urls || 0), 0)}
           defaultFiles={{ sender: true, url: true, summary: true }}
-          extraSummaryParams={queryString}
+          extraFilters={filters}
         />
       )}
 
@@ -675,8 +662,8 @@ export default function DashboardPage() {
                 <div className="section-head">
                   <h2>{t('dailyTitle')}</h2>
                   <div className="row no-print">
-                    <a className="btn secondary sm" href={senderExportUrl}>{t('formSenderBtn')}</a>
-                    <a className="btn secondary sm" href={urlExportUrl}>{t('formUrlBtn')}</a>
+                    <button type="button" className="secondary sm" onClick={() => handleQuickExport('sender')}>{t('formSenderBtn')}</button>
+                    <button type="button" className="secondary sm" onClick={() => handleQuickExport('url')}>{t('formUrlBtn')}</button>
                   </div>
                 </div>
                 <div className="scroll">
@@ -832,9 +819,9 @@ export default function DashboardPage() {
               <section className="box">
                 <div className="section-head">
                   <h2>{t('domainReportTitle')} ({fmtNum(report.byDomain.length)} {t('domainsUnit')})</h2>
-                  <a className="btn secondary sm no-print" href={urlExportUrl}>
+                  <button type="button" className="secondary sm no-print" onClick={() => handleQuickExport('url')}>
                     {t('exportUrlNcsaBtn')}
-                  </a>
+                  </button>
                 </div>
                 <div className="scroll">
                   <table>

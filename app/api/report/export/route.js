@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { all } from '@/lib/db';
+import { all, isDbAvailable } from '@/lib/db';
 import { buildReport, toThaiDate } from '@/lib/report';
 
 export const runtime = 'nodejs';
@@ -23,22 +23,9 @@ function forceTextColumns(ws, colIndexes) {
   });
 }
 
-export async function GET(req) {
-  const sp = new URL(req.url).searchParams;
-  const batchesParam = [...sp.getAll('batch'), ...String(sp.get('batches') || '').split(',')].map((s) => s.trim()).filter(Boolean);
-  const filters = {
-    scope: sp.get('scope') || 'all',
-    batch: sp.get('batch') || '',
-    batches: batchesParam,
-    corporate: sp.get('corporate') || '',
-    host: sp.get('host') || '',
-    date: sp.get('date') || '',
-    status: sp.get('status') || '',
-    hasUrl: sp.get('hasUrl') || '',
-    q: sp.get('q') || '',
-  };
-
-  const report = buildReport(all(), filters);
+async function createReportExportResponse(sourceRows, filters) {
+  const batchesParam = Array.isArray(filters.batches) ? filters.batches : [];
+  const report = buildReport(sourceRows, filters);
   const { summary } = report;
   const scopeLabel = batchesParam.length > 1
     ? `เลือกเฉพาะ ${batchesParam.length} รอบนำเข้า`
@@ -51,7 +38,6 @@ export async function GET(req) {
   const wb = new ExcelJS.Workbook();
   wb.created = new Date();
 
-  // 1. ภาพรวม
   const wsOverview = wb.addWorksheet('ภาพรวม');
   wsOverview.columns = [
     { header: 'หัวข้อรายงาน', key: 'metric', width: 38 },
@@ -75,7 +61,6 @@ export async function GET(req) {
     { metric: 'ปัญหา: corporate_id ไม่ใช่ 13 หลัก', value: summary.invalidIdCount, note: '' },
   ]);
 
-  // 2. แยกตามนิติบุคคล
   const wsCorp = wb.addWorksheet('แยกตามนิติบุคคล');
   wsCorp.columns = [
     { header: 'เลขนิติบุคคล (corporate_id)', key: 'corporate_id', width: 24 },
@@ -92,7 +77,6 @@ export async function GET(req) {
   report.byCorporate.forEach((c) => wsCorp.addRow(c));
   forceTextColumns(wsCorp, [1]);
 
-  // 3. แยกตามโฮสต์
   const wsHost = wb.addWorksheet('แยกตามโฮสต์');
   wsHost.columns = [
     { header: 'เลขทะเบียนโฮสต์ (host_id)', key: 'host_id', width: 24 },
@@ -109,7 +93,6 @@ export async function GET(req) {
   report.byHost.forEach((h) => wsHost.addRow(h));
   forceTextColumns(wsHost, [1]);
 
-  // 4. รายการโดเมน
   const wsDomain = wb.addWorksheet('รายการโดเมน');
   wsDomain.columns = [
     { header: 'โดเมน (Domain)', key: 'domain', width: 32 },
@@ -129,7 +112,6 @@ export async function GET(req) {
     })
   );
 
-  // 5. รายการต้องตรวจสอบ
   const wsIssues = wb.addWorksheet('รายการต้องตรวจสอบ');
   wsIssues.columns = [
     { header: 'ID', key: 'id', width: 10 },
@@ -159,4 +141,49 @@ export async function GET(req) {
       'Content-Disposition': `attachment; filename="NBTC_Summary_Report_${dateTag}${scopeSuffix}.xlsx"`,
     },
   });
+}
+
+export async function GET(req) {
+  const sp = new URL(req.url).searchParams;
+  const batchesParam = [...sp.getAll('batch'), ...String(sp.get('batches') || '').split(',')].map((s) => s.trim()).filter(Boolean);
+  const filters = {
+    scope: sp.get('scope') || 'all',
+    batch: sp.get('batch') || '',
+    batches: batchesParam,
+    corporate: sp.get('corporate') || '',
+    host: sp.get('host') || '',
+    date: sp.get('date') || '',
+    status: sp.get('status') || '',
+    hasUrl: sp.get('hasUrl') || '',
+    q: sp.get('q') || '',
+  };
+  const sourceRows = isDbAvailable() ? all() : [];
+  return createReportExportResponse(sourceRows, filters);
+}
+
+export async function POST(req) {
+  try {
+    const body = await req.json();
+    const sourceRows = Array.isArray(body?.rows) ? body.rows : [];
+    const f = body?.filters || {};
+    const batchesParam = Array.isArray(f.batches)
+      ? f.batches.map((s) => String(s || '').trim()).filter(Boolean)
+      : f.batch
+        ? [String(f.batch).trim()]
+        : [];
+    const filters = {
+      scope: f.scope || 'all',
+      batch: f.batch || '',
+      batches: batchesParam,
+      corporate: f.corporate || '',
+      host: f.host || '',
+      date: f.date || '',
+      status: f.status || '',
+      hasUrl: f.hasUrl || '',
+      q: f.q || '',
+    };
+    return createReportExportResponse(sourceRows, filters);
+  } catch (e) {
+    return Response.json({ error: 'ส่งออกรายงานไม่สำเร็จ: ' + e.message }, { status: 400 });
+  }
 }

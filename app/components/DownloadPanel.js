@@ -1,26 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useLang } from './LangProvider';
-
-function parseFilename(disposition, fallback) {
-  const match = /filename="([^"]+)"/i.exec(disposition || '');
-  return match ? match[1] : fallback;
-}
-
-async function triggerFileDownload(url, fallbackName) {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const blob = await res.blob();
-  const filename = parseFilename(res.headers.get('content-disposition'), fallbackName);
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
-}
+import { downloadExportFile } from '@/lib/clientStore';
 
 export default function DownloadPanel({
   batches = [],
@@ -28,7 +9,7 @@ export default function DownloadPanel({
   totalUrls = 0,
   latestTrigger = 0,
   defaultFiles = { sender: true, url: true, summary: false },
-  extraSummaryParams = '',
+  extraFilters = {},
 }) {
   const { t, fmtNum, fmtDT } = useLang();
   const [selectedBatches, setSelectedBatches] = useState([]);
@@ -83,61 +64,34 @@ export default function DownloadPanel({
     return { count, urls };
   }, [allSelected, selectedBatches, batches, totalRecords, totalUrls]);
 
-  const scopeQuery = useMemo(() => {
-    if (allSelected) return 'scope=all';
-    if (isLatestOnly) return 'scope=latest';
-    if (selectedBatches.length > 0) {
-      return `batches=${encodeURIComponent(selectedBatches.join(','))}`;
-    }
-    return '';
-  }, [allSelected, isLatestOnly, selectedBatches]);
-
-  const fileItems = useMemo(() => {
-    const items = [];
+  const exportJobs = useMemo(() => {
+    const scope = allSelected ? 'all' : isLatestOnly ? 'latest' : 'all';
+    const batchArg = !allSelected && !isLatestOnly ? selectedBatches : [];
+    const jobs = [];
     if (selectedFiles.sender && stats.count > 0) {
-      items.push({
-        key: 'sender',
-        url: `/api/export?type=sender&${scopeQuery}`,
-        fallback: 'Form_Sender_Name_To_NBTC.xlsx',
-      });
+      jobs.push({ kind: 'sender', scope, batches: batchArg });
     }
     if (selectedFiles.url && stats.urls > 0) {
-      items.push({
-        key: 'url',
-        url: `/api/export?type=url&${scopeQuery}`,
-        fallback: 'Form_Check_URL_To_NBTC___NCSA.xlsx',
-      });
+      jobs.push({ kind: 'url', scope, batches: batchArg });
     }
     if (selectedFiles.summary && stats.count > 0) {
-      const sp = new URLSearchParams(extraSummaryParams || '');
-      sp.delete('scope');
-      sp.delete('batch');
-      sp.delete('batches');
-      if (allSelected) sp.set('scope', 'all');
-      else if (isLatestOnly) sp.set('scope', 'latest');
-      else if (selectedBatches.length > 0) sp.set('batches', selectedBatches.join(','));
-      const qs = sp.toString();
-      items.push({
-        key: 'summary',
-        url: qs ? `/api/report/export?${qs}` : '/api/report/export',
-        fallback: 'NBTC_Summary_Report.xlsx',
-      });
+      jobs.push({ kind: 'summary', scope, batches: batchArg, filters: extraFilters });
     }
-    return items;
-  }, [selectedFiles, stats.count, stats.urls, scopeQuery, extraSummaryParams, allSelected, isLatestOnly, selectedBatches]);
+    return jobs;
+  }, [selectedFiles, stats.count, stats.urls, allSelected, isLatestOnly, selectedBatches, extraFilters]);
 
   async function handleDownloadSelected() {
-    if (!fileItems.length || !selectedBatches.length) return;
+    if (!exportJobs.length || !selectedBatches.length) return;
     setDownloading(true);
     setDownloadMsg('');
     try {
-      for (let i = 0; i < fileItems.length; i += 1) {
-        await triggerFileDownload(fileItems[i].url, fileItems[i].fallback);
-        if (i < fileItems.length - 1) {
+      for (let i = 0; i < exportJobs.length; i += 1) {
+        await downloadExportFile(exportJobs[i]);
+        if (i < exportJobs.length - 1) {
           await new Promise((r) => setTimeout(r, 300));
         }
       }
-      setDownloadMsg(t('dlDoneMsg', { n: fileItems.length }));
+      setDownloadMsg(t('dlDoneMsg', { n: exportJobs.length }));
     } catch (e) {
       setDownloadMsg(`${t('dlFailMsg')}: ${e.message}`);
     } finally {
@@ -277,12 +231,12 @@ export default function DownloadPanel({
         <div className="row">
           <button
             type="button"
-            disabled={downloading || !selectedBatches.length || !fileItems.length}
+            disabled={downloading || !selectedBatches.length || !exportJobs.length}
             onClick={handleDownloadSelected}
           >
             {downloading
               ? t('dlDownloading')
-              : `${t('dlButton')} (${fmtNum(fileItems.length)} ${t('filesUnit')})`}
+              : `${t('dlButton')} (${fmtNum(exportJobs.length)} ${t('filesUnit')})`}
           </button>
         </div>
       </div>
