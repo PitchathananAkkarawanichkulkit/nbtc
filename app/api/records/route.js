@@ -1,0 +1,47 @@
+import { all, remove, updateRecords } from '@/lib/db';
+import { MANUAL_EXTRA_FIELDS } from '@/lib/schema';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const ALLOWED_PATCH_KEYS = new Set([...MANUAL_EXTRA_FIELDS, 'message']);
+
+export const GET = () => Response.json(all());
+
+export async function PATCH(req) {
+  try {
+    const body = await req.json();
+    const rawUpdates = Array.isArray(body?.updates)
+      ? body.updates
+      : body?.id
+        ? [{ id: body.id, patch: body.patch }]
+        : [];
+
+    const cleanUpdates = rawUpdates
+      .map((u) => {
+        const patch = {};
+        if (u?.patch && typeof u.patch === 'object') {
+          for (const [k, v] of Object.entries(u.patch)) {
+            if (ALLOWED_PATCH_KEYS.has(k)) {
+              patch[k] = String(v ?? '').trim();
+            }
+          }
+        }
+        return { id: u?.id, patch };
+      })
+      .filter((u) => u.id && Object.keys(u.patch).length > 0);
+
+    if (!cleanUpdates.length) {
+      return Response.json({ error: 'ไม่มีข้อมูลที่ต้องการอัปเดต' }, { status: 400 });
+    }
+    const updated = updateRecords(cleanUpdates);
+    return Response.json({ ok: true, updated });
+  } catch (e) {
+    return Response.json({ error: 'อัปเดตข้อมูลไม่สำเร็จ: ' + e.message }, { status: 400 });
+  }
+}
+
+export const DELETE = (req) => {
+  remove(new URL(req.url).searchParams.get('id'));
+  return Response.json({ ok: true });
+};

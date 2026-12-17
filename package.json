@@ -1,0 +1,3 @@
+{"name":"nbtc-mapper","private":true,"engines":{"node":">=22.13"},
+"scripts":{"dev":"next dev","build":"next build","start":"next start"},
+"dependencies":{"next":"^15","react":"^19","react-dom":"^19","exceljs":"4.4.0"}}
