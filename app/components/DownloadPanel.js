@@ -8,12 +8,13 @@ export default function DownloadPanel({
   totalRecords = 0,
   totalUrls = 0,
   latestTrigger = 0,
-  defaultFiles = { sender: true, url: true, summary: false },
+  defaultFiles = { sender: true, url: true, legal: false, summary: false },
   extraFilters = {},
 }) {
   const { t, fmtNum, fmtDT } = useLang();
   const [selectedBatches, setSelectedBatches] = useState([]);
   const [selectedFiles, setSelectedFiles] = useState(defaultFiles);
+  const [legalTable, setLegalTable] = useState('both');
   const [downloading, setDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('');
 
@@ -74,11 +75,14 @@ export default function DownloadPanel({
     if (selectedFiles.url && stats.urls > 0) {
       jobs.push({ kind: 'url', scope, batches: batchArg });
     }
+    if (selectedFiles.legal && stats.count > 0) {
+      jobs.push({ kind: 'legal', scope, batches: batchArg, legalTable });
+    }
     if (selectedFiles.summary && stats.count > 0) {
       jobs.push({ kind: 'summary', scope, batches: batchArg, filters: extraFilters });
     }
     return jobs;
-  }, [selectedFiles, stats.count, stats.urls, allSelected, isLatestOnly, selectedBatches, extraFilters]);
+  }, [selectedFiles, stats.count, stats.urls, allSelected, isLatestOnly, selectedBatches, legalTable, extraFilters]);
 
   async function handleDownloadSelected() {
     if (!exportJobs.length || !selectedBatches.length) return;
@@ -208,6 +212,36 @@ export default function DownloadPanel({
               </span>
             </span>
           </label>
+
+          <div className={`scope-option ${selectedFiles.legal ? 'selected' : ''}`} onClick={() => toggleFile('legal')}>
+            <input
+              type="checkbox"
+              checked={Boolean(selectedFiles.legal)}
+              onChange={() => toggleFile('legal')}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <span className="scope-body">
+              <span className="scope-title">{t('dlFileLegal')}</span>
+              <span className="scope-meta">
+                RegisterSenderNameandLink_Legal.xlsx · {fmtNum(stats.count)} {t('rowsUnit')}
+              </span>
+              <select
+                aria-label={t('dlLegalTableLabel')}
+                style={{ marginTop: 6, width: '100%', padding: '4px 8px', fontSize: 12.5 }}
+                value={legalTable}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setLegalTable(e.target.value);
+                  if (!selectedFiles.legal) setSelectedFiles((p) => ({ ...p, legal: true }));
+                }}
+              >
+                <option value="both">{t('dlLegalTableBoth')}</option>
+                <option value="table1">{t('dlLegalTable1')}</option>
+                <option value="table2">{t('dlLegalTable2')}</option>
+                <option value="auto">{t('dlLegalTableAuto')}</option>
+              </select>
+            </span>
+          </div>
 
           <label className={`scope-option ${selectedFiles.summary ? 'selected' : ''}`}>
             <input

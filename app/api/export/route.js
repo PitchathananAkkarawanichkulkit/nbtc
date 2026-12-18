@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import path from 'path';
 import { isDbAvailable, selectRecords } from '@/lib/db';
+import { generateLegalWorkbookBuffer, LEGAL_TEMPLATE_FILE } from '@/lib/legalExport';
 import { formatLinkDomain, toFullUrl } from '@/lib/url';
 
 export const runtime = 'nodejs';
@@ -9,6 +10,7 @@ export const dynamic = 'force-dynamic';
 const FILES = {
   sender: 'Form_Sender_Name_To_NBTC.xlsx',
   url: 'Form_Check_URL_To_NBTC___NCSA.xlsx',
+  legal: LEGAL_TEMPLATE_FILE,
 };
 
 const THIN_BORDER = {
@@ -18,8 +20,20 @@ const THIN_BORDER = {
   bottom: { style: 'thin' },
 };
 
+function parseType(val) {
+  if (val === 'url') return 'url';
+  if (val === 'legal') return 'legal';
+  return 'sender';
+}
+
+function parseLegalTable(val) {
+  if (val === 'table1' || val === 'table2' || val === 'auto') return val;
+  return 'both';
+}
+
 function buildFilename(baseName, scope, batches) {
-  const stem = baseName.replace(/\.xlsx$/i, '');
+  const safeBase = baseName.replace(/\s+/g, '_');
+  const stem = safeBase.replace(/\.xlsx$/i, '');
   if (batches.length === 1) {
     const safeTag = batches[0].slice(0, 16).replace(/[^0-9A-Za-z_-]/g, '-');
     return `${stem}_${safeTag}.xlsx`;
@@ -30,7 +44,7 @@ function buildFilename(baseName, scope, batches) {
   if (scope === 'latest') {
     return `${stem}_latest.xlsx`;
   }
-  return baseName;
+  return safeBase;
 }
 
 function filterRowsByScope(allRows, scope, batches) {
@@ -45,7 +59,20 @@ function filterRowsByScope(allRows, scope, batches) {
   return allRows;
 }
 
-async function createExportResponse({ type, scope, batches, sourceRows }) {
+async function createExportResponse({ type, scope, batches, sourceRows, legalTable = 'both' }) {
+  const filename = buildFilename(FILES[type], scope, batches);
+
+  // แบบฟอร์ม Legal (AWN): แก้ไข OOXML ระดับ ZIP โดยคงรูปแบบเดิม 100% ไม่ขยับออกด้านข้าง ขยับลงอย่างเดียว
+  if (type === 'legal') {
+    const buffer = await generateLegalWorkbookBuffer(sourceRows, { legalTable });
+    return new Response(buffer, {
+      headers: {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+      },
+    });
+  }
+
   const tplWb = new ExcelJS.Workbook();
   await tplWb.xlsx.readFile(path.join(process.cwd(), 'templates', FILES[type]));
   const tplWs = tplWb.worksheets[0];
@@ -116,7 +143,6 @@ async function createExportResponse({ type, scope, batches, sourceRows }) {
     });
   }
 
-  const filename = buildFilename(FILES[type], scope, batches);
   return new Response(await outWb.xlsx.writeBuffer(), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -127,28 +153,30 @@ async function createExportResponse({ type, scope, batches, sourceRows }) {
 
 export async function GET(req) {
   const sp = new URL(req.url).searchParams;
-  const type = sp.get('type') === 'url' ? 'url' : 'sender';
+  const type = parseType(sp.get('type'));
   const scope = sp.get('scope') === 'latest' ? 'latest' : 'all';
+  const legalTable = parseLegalTable(sp.get('legalTable'));
   const batches = [
     ...sp.getAll('batch'),
     ...String(sp.get('batches') || '').split(','),
   ].map((s) => s.trim()).filter(Boolean);
 
   const sourceRows = isDbAvailable() ? selectRecords({ scope, batches }) : [];
-  return createExportResponse({ type, scope, batches, sourceRows });
+  return createExportResponse({ type, scope, batches, sourceRows, legalTable });
 }
 
 export async function POST(req) {
   try {
     const body = await req.json();
-    const type = body?.type === 'url' ? 'url' : 'sender';
+    const type = parseType(body?.type);
     const scope = body?.scope === 'latest' ? 'latest' : 'all';
+    const legalTable = parseLegalTable(body?.legalTable);
     const batches = (Array.isArray(body?.batches) ? body.batches : [])
       .map((s) => String(s || '').trim())
       .filter(Boolean);
     const inputRows = Array.isArray(body?.rows) ? body.rows : [];
     const sourceRows = filterRowsByScope(inputRows, scope, batches);
-    return createExportResponse({ type, scope, batches, sourceRows });
+    return createExportResponse({ type, scope, batches, sourceRows, legalTable });
   } catch (e) {
     return Response.json({ error: 'ส่งออกไฟล์ไม่สำเร็จ: ' + e.message }, { status: 400 });
   }

@@ -25,9 +25,58 @@ import {
 } from '@/lib/schema';
 import { formatLinkDomain } from '@/lib/url';
 
-const COLS = 'licenseName juristic_id corporateName corporate_id corporateType hostName host_id sender_id senderName senderStatus corporateOffense senderOffense registerDate blockedDate cancelDate link_domain link_url createdDate lastModify message'.split(' ');
+const COLS = 'licenseName juristic_id corporateName corporate_id corporateType hostName host_id sender_id senderName senderStatus corporateOffense senderOffense registerDate blockedDate cancelDate link_domain link_url createdDate lastModify ownerTaxInfo objective message'.split(' ');
 const MONO_COLS = new Set(['juristic_id', 'corporate_id', 'host_id', 'sender_id', 'link_domain', 'link_url', ...MANUAL_EXTRA_FIELDS]);
 const MANUAL_EXTRA_SET = new Set(MANUAL_EXTRA_FIELDS);
+const INLINE_TEXT_EDIT_COLS = new Set(['ownerTaxInfo', 'objective', 'message']);
+
+const DOC_MAPPING_GROUPS = [
+  {
+    id: 'sender',
+    titleKey: 'docMapSender',
+    file: 'Form_Sender_Name_To_NBTC.xlsx',
+    className: '',
+    fields: [
+      { key: 'corporateName' },
+      { key: 'corporate_id' },
+      { key: 'hostName' },
+      { key: 'host_id' },
+      { key: 'senderName' },
+      { key: 'link_domain' },
+      { key: 'senderOffense' },
+      { key: 'registerDate' },
+      { key: 'blockedDate' },
+      { key: 'cancelDate' },
+      { key: 'createdDate' },
+      { key: 'lastModify' },
+    ],
+  },
+  {
+    id: 'url',
+    titleKey: 'docMapUrl',
+    file: 'Form_Check_URL_To_NBTC___NCSA.xlsx',
+    className: 'doc-url',
+    fields: [
+      { key: 'corporate_id', shared: true },
+      { key: 'senderName', shared: true },
+      { key: 'link_url' },
+    ],
+  },
+  {
+    id: 'legal',
+    titleKey: 'docMapLegal',
+    file: 'RegisterSenderNameandLink_Legal revise_2025-03-10.xlsx',
+    className: 'doc-legal',
+    fields: [
+      { key: 'senderName', customLabel: 'Sender Name', shared: true },
+      { key: 'ownerTaxInfo', customLabel: 'Name - Taxpayer Identification Number of the individual/entity owning the Sender Name', isConstDefault: true },
+      { key: 'link_domain', customLabel: 'Domain Name', shared: true },
+      { key: 'message', customLabel: 'Message' },
+      { key: 'link_url', customLabel: 'Uniform Resource Locator (URL)', shared: true },
+      { key: 'objective', customLabel: 'Objective' },
+    ],
+  },
+];
 
 function deriveDomainsString(urlText) {
   return formatLinkDomain(urlText);
@@ -95,6 +144,7 @@ export default function Page() {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [draftRows, setDraftRows] = useState([]);
+  const [mappingDocTab, setMappingDocTab] = useState('all'); // 'all' | 'sender' | 'url' | 'legal'
   const [onlyDraftIssues, setOnlyDraftIssues] = useState(false);
   const [bulkField, setBulkField] = useState('corporateName');
   const [bulkValue, setBulkValue] = useState('');
@@ -301,6 +351,8 @@ export default function Page() {
         cancelDate: template.cancelDate || '',
         createdDate: template.createdDate || '',
         lastModify: template.lastModify || '',
+        ownerTaxInfo: template.ownerTaxInfo || '',
+        objective: template.objective || '',
         message: template.message || '',
       }
       : createEmptyDraft();
@@ -509,7 +561,8 @@ export default function Page() {
     if (q.trim()) {
       const hay = [
         r.corporateName, r.corporate_id, r.hostName, r.senderName, r.link_domain, r.link_url,
-        r.senderOffense, r.registerDate, r.blockedDate, r.cancelDate, r.createdDate, r.lastModify, r.message,
+        r.senderOffense, r.registerDate, r.blockedDate, r.cancelDate, r.createdDate, r.lastModify,
+        r.ownerTaxInfo, r.objective, r.message,
       ].join(' ').toLowerCase();
       if (!hay.includes(q.trim().toLowerCase())) return false;
     }
@@ -712,16 +765,60 @@ export default function Page() {
               {preview.mapping && (
                 <div>
                   <div className="muted" style={{ marginBottom: 8 }}>{t('mappingHelp')}</div>
-                  <div className="mapping-fields">
-                    {Object.entries(preview.mapping).map(([k, v]) => (
-                      <label key={k}>
-                        {fieldLabel(k)}
-                        <select value={v} onChange={(e) => handleMappingChange(k, e.target.value)}>
-                          <option value="">{t('unmappedOption')}</option>
-                          {preview.headers.map((h) => <option key={h}>{h}</option>)}
-                        </select>
-                      </label>
+                  <div className="doc-map-bar" role="tablist" aria-label={t('mappingHelp')}>
+                    <button
+                      type="button"
+                      className={`doc-map-tab ${mappingDocTab === 'all' ? 'active' : ''}`}
+                      onClick={() => setMappingDocTab('all')}
+                    >
+                      {t('docMapAll')}
+                    </button>
+                    {DOC_MAPPING_GROUPS.map((grp) => (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        className={`doc-map-tab ${mappingDocTab === grp.id ? 'active' : ''}`}
+                        onClick={() => setMappingDocTab(grp.id)}
+                      >
+                        {t(grp.titleKey)}
+                      </button>
                     ))}
+                  </div>
+                  <div className="doc-map-stack">
+                    {DOC_MAPPING_GROUPS.filter((g) => mappingDocTab === 'all' || mappingDocTab === g.id).map((grp) => {
+                      const mappedCount = grp.fields.filter((f) => Boolean(preview.mapping[f.key])).length;
+                      return (
+                        <div key={grp.id} className={`doc-map-group ${grp.className}`}>
+                          <div className="doc-map-head">
+                            <div>
+                              <span className="doc-map-title">{t(grp.titleKey)}</span>
+                              <span className="doc-map-file">{grp.file}</span>
+                            </div>
+                            <span className={`badge ${mappedCount > 0 ? 'info' : 'warn'}`}>
+                              {t('docMappedCount', { mapped: mappedCount, total: grp.fields.length })}
+                            </span>
+                          </div>
+                          <div className="mapping-fields">
+                            {grp.fields.map((f) => (
+                              <label key={`${grp.id}-${f.key}`}>
+                                <span>
+                                  {f.customLabel || fieldLabel(f.key)}
+                                  {f.shared && <span className="field-tag">{t('docSharedTag')}</span>}
+                                  {f.isConstDefault && <span className="field-tag">{t('docDefaultConstTag')}</span>}
+                                </span>
+                                <select
+                                  value={preview.mapping[f.key] || ''}
+                                  onChange={(e) => handleMappingChange(f.key, e.target.value)}
+                                >
+                                  <option value="">{t('unmappedOption')}</option>
+                                  {preview.headers.map((h) => <option key={h}>{h}</option>)}
+                                </select>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -814,7 +911,9 @@ export default function Page() {
                       <th>createdDate ({t('datePlaceholder')})</th>
                       <th>lastModify ({t('datePlaceholder')})</th>
                       <th>{t('colAutoSenderId')}</th>
-                      <th>message</th>
+                      <th>Name - Taxpayer ID (Owner)</th>
+                      <th>Objective</th>
+                      <th>Message</th>
                       <th>{t('colAction')}</th>
                     </tr>
                   </thead>
@@ -948,8 +1047,26 @@ export default function Page() {
                         <td>
                           <input
                             className="cell-input wide"
+                            list="preset-ownerTaxInfo"
+                            placeholder="0125548000089"
+                            value={row.ownerTaxInfo || ''}
+                            onChange={(e) => updateDraftCell(row._key, 'ownerTaxInfo', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="cell-input wide"
+                            list="preset-objective"
+                            placeholder="Objective"
+                            value={row.objective || ''}
+                            onChange={(e) => updateDraftCell(row._key, 'objective', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="cell-input wide"
                             list="preset-message"
-                            placeholder="message"
+                            placeholder="Message"
                             value={row.message || ''}
                             onChange={(e) => updateDraftCell(row._key, 'message', e.target.value)}
                           />
@@ -977,7 +1094,7 @@ export default function Page() {
                     ))}
                     {!visibleDraftEntries.length && (
                       <tr>
-                        <td colSpan={18} className="empty-state">
+                        <td colSpan={20} className="empty-state">
                           {draftRows.length ? t('draftAllClean') : t('draftNoRows')}
                         </td>
                       </tr>
@@ -1212,15 +1329,15 @@ export default function Page() {
                         </td>
                       );
                     }
-                    if (editTableMode && c === 'message') {
+                    if (editTableMode && INLINE_TEXT_EDIT_COLS.has(c)) {
                       return (
                         <td key={c}>
                           <input
                             className="cell-input wide"
-                            list="preset-message"
-                            placeholder="message"
-                            value={getEditedValue(r, 'message')}
-                            onChange={(e) => setTableCellEdit(r.id, 'message', e.target.value)}
+                            list={`preset-${c}`}
+                            placeholder={c}
+                            value={getEditedValue(r, c)}
+                            onChange={(e) => setTableCellEdit(r.id, c, e.target.value)}
                           />
                         </td>
                       );

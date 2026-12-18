@@ -4,7 +4,7 @@ import { MANUAL_EXTRA_FIELDS } from '@/lib/schema';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const ALLOWED_PATCH_KEYS = new Set([...MANUAL_EXTRA_FIELDS, 'message']);
+const ALLOWED_PATCH_KEYS = new Set([...MANUAL_EXTRA_FIELDS, 'ownerTaxInfo', 'objective', 'message']);
 
 export const GET = () => {
   const headers = storageHeaders();

@@ -15,7 +15,7 @@ export async function POST(req) {
       const inputRows = Array.isArray(body?.rows) ? body.rows : [];
       const normalized = inputRows
         .map((r) => normalizeRowData(r))
-        .filter((r) => r.corporateName || r.corporate_id || r.hostName || r.host_id || r.senderName || r.link_url || r.links.length > 0 || r.message);
+        .filter((r) => r.corporateName || r.corporate_id || r.hostName || r.host_id || r.senderName || r.link_url || r.links.length > 0 || r.ownerTaxInfo || r.objective || r.message);
 
       if (!normalized.length) {
         return Response.json({ error: 'ไม่มีข้อมูลสำหรับบันทึก กรุณากรอกอย่างน้อย 1 รายการ' }, { status: 400, headers });
